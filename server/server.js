@@ -7,23 +7,29 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
+const SYSTEM_PROMPT =
+  "Ты — Сова, дружелюбный ассистент. Отвечай коротко, по делу, на русском языке.";
+
+const MODEL = "qwen2.5:7b";
+
 app.post("/api/chat", async (req, res) => {
-  const { messages } = req.body;
+  const { messages = [] } = req.body;
 
-  res.writeHead(200, {
-    "Content-Type": "text/event-stream",
-    "Cache-Control": "no-cache",
-    Connection: "keep-alive",
-    "X-Accel-Buffering": "no",
-  });
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
 
-  const response = await fetch("http://localhost:11434/api/chat", {
+  const ollamaRes = await fetch("http://localhost:11434/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "qwen2.5:7b", messages, stream: true }),
+    body: JSON.stringify({
+      model: MODEL,
+      messages: [{ role: "system", content: SYSTEM_PROMPT }, ...messages],
+      stream: true,
+    }),
   });
 
-  const reader = response.body.getReader();
+  const reader = ollamaRes.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
 
@@ -36,13 +42,15 @@ app.post("/api/chat", async (req, res) => {
 
     for (const line of lines) {
       if (!line.trim()) continue;
-      const chunk = JSON.parse(line);
-      if (chunk.done) {
+      const data = JSON.parse(line);
+      const delta = data.message?.content || "";
+      if (delta) {
+        res.write(`data: ${JSON.stringify({ delta })}\n\n`);
+      }
+      if (data.done) {
         res.write("data: [DONE]\n\n");
-      } else {
-        res.write(
-          `data: ${JSON.stringify({ delta: chunk.message.content })}\n\n`,
-        );
+        res.end();
+        return;
       }
     }
   }
